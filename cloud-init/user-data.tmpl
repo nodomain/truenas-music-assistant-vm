@@ -15,7 +15,10 @@ users:
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: false
-    ssh_authorized_keys: [@@VM_SSH_AUTHORIZED_KEY@@]
+    # Two keys: the NAS VM-state-backup pull key (public; private key lives only
+    # on the TrueNAS box) so re-created VMs stay backed up automatically, plus
+    # your own login key. The backup key is harmless to anyone but the NAS.
+    ssh_authorized_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAbGoiGVtPnzE5UFwGniwWWBp+9TfyXVO+j8Ssh9Gyrj vm-state-backup@truenas", @@VM_SSH_AUTHORIZED_KEY@@]
 
 # Console/SSH password for @@VM_USER@@ (set VM_PASSWORD in .env).
 chpasswd:
