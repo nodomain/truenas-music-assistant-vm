@@ -1,0 +1,119 @@
+#cloud-config
+# Music Assistant VM provisioning (cloud-init NoCloud).
+# Rendered by setup-mass-vm.sh; @@PLACEHOLDERS@@ are substituted at create time.
+hostname: @@VM_NAME@@
+manage_etc_hosts: true
+timezone: @@VM_TIMEZONE@@
+
+# Allow password login (console + SSH) in addition to the key, so the serial
+# console is usable for debugging.
+ssh_pwauth: true
+
+users:
+  - name: @@VM_USER@@
+    groups: [sudo, docker]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: false
+    ssh_authorized_keys: [@@VM_SSH_AUTHORIZED_KEY@@]
+
+# Console/SSH password for @@VM_USER@@ (set VM_PASSWORD in .env).
+chpasswd:
+  expire: false
+  users:
+    - name: @@VM_USER@@
+      password: "@@VM_PASSWORD@@"
+      type: text
+
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - openssh-server
+  - unattended-upgrades
+
+write_files:
+  # Unattended security/stable updates for the base OS (set-and-forget).
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Download-Upgradeable-Packages "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+  - path: /etc/apt/apt.conf.d/52unattended-upgrades-local
+    permissions: "0644"
+    content: |
+      // Apply Debian base, -updates and -security; clean up old kernels/deps;
+      // reboot automatically (off-hours) when an update needs it. MA comes back
+      // on its own via the container's restart policy.
+      Unattended-Upgrade::Origins-Pattern {
+          "origin=Debian,codename=${distro_codename},label=Debian";
+          "origin=Debian,codename=${distro_codename}-updates";
+          "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+      };
+      Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+      Unattended-Upgrade::Remove-Unused-Dependencies "true";
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+  # Daily auto-update of the MA container: pull newer image, recreate, prune the
+  # old one. Dependency-free (plain docker CLI, always matches the engine).
+  - path: /etc/systemd/system/mass-update.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Update the Music Assistant container image
+      Requires=docker.service
+      After=docker.service network-online.target
+      [Service]
+      Type=oneshot
+      WorkingDirectory=/opt/mass
+      ExecStart=/usr/bin/docker compose pull
+      ExecStart=/usr/bin/docker compose up -d --remove-orphans
+      ExecStart=/usr/bin/docker image prune -f
+  - path: /etc/systemd/system/mass-update.timer
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Daily Music Assistant container update
+      [Timer]
+      OnCalendar=*-*-* 03:00:00
+      Persistent=true
+      RandomizedDelaySec=15m
+      [Install]
+      WantedBy=timers.target
+  - path: /opt/mass/docker-compose.yml
+    permissions: "0644"
+    content: |
+      # Music Assistant server (https://www.music-assistant.io/installation/).
+      # host networking + the caps below are required by MA (SMB mounting and
+      # player discovery via mDNS/SSDP on the flat LAN).
+      services:
+        music-assistant-server:
+          image: @@MASS_IMAGE@@
+          container_name: music-assistant-server
+          restart: unless-stopped
+          network_mode: host
+          volumes:
+            - /opt/mass/data:/data/
+          cap_add:
+            - SYS_ADMIN
+            - DAC_READ_SEARCH
+          security_opt:
+            - apparmor:unconfined
+          environment:
+            - LOG_LEVEL=info
+
+runcmd:
+  # Make sure sshd is installed/enabled (Debian genericcloud may socket-activate it).
+  - [ sh, -c, "systemctl enable --now ssh 2>/dev/null || systemctl enable --now ssh.socket 2>/dev/null || true" ]
+  # Enable unattended-upgrades timers for hands-off OS patching.
+  - [ sh, -c, "systemctl enable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service 2>/dev/null || true" ]
+  - install -d -m 0755 /opt/mass/data
+  # Install Docker (Engine + compose plugin) via the official convenience script.
+  - [ sh, -c, "curl -fsSL https://get.docker.com -o /tmp/get-docker.sh && sh /tmp/get-docker.sh" ]
+  - systemctl enable --now docker
+  # Bring up Music Assistant.
+  - [ sh, -c, "cd /opt/mass && docker compose up -d --remove-orphans" ]
+  # Enable the daily container auto-update timer.
+  - [ sh, -c, "systemctl daemon-reload && systemctl enable --now mass-update.timer" ]

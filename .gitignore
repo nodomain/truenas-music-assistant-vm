@@ -1,0 +1,14 @@
+.env
+*.log
+*.tmp
+
+# Local API/probe helpers (may embed an API key)
+scripts/nas-*.py
+
+# Python bytecode cache
+__pycache__/
+*.pyc
+
+# Rendered cloud-init seed (generated from the templates by `create`)
+cloud-init/rendered/
+*.iso

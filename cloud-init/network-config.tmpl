@@ -1,0 +1,17 @@
+# cloud-init network config v2 (netplan-style). Static IP on the LAN bridge so
+# Music Assistant sits on the same flat network as your players (mDNS/SSDP).
+version: 2
+ethernets:
+  primary:
+    match:
+      name: "e*"
+    dhcp4: false
+    addresses:
+      - @@VM_IP@@/@@VM_SUBNET_CIDR@@
+    routes:
+      - to: default
+        via: @@VM_GATEWAY@@
+    nameservers:
+      addresses:
+        - @@VM_DNS@@
+        - @@VM_DNS_FALLBACK@@
